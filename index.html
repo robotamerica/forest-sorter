@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>the forest office sorter</title>
+<meta name="color-scheme" content="light" />
+<style>
+  :root{
+    --bg:#eef6e9; --ink:#2a3a2a; --muted:#5b6b5b;
+    --forest:#a7e3b0; --office:#cfe1ff;
+    --zone:.28; --glass:rgba(255,255,255,.35);
+    --safe-top: 0px;
+  }
+  html,body{height:100%;margin:0;padding:0;overflow:hidden}
+  html, body, :fullscreen, html:fullscreen, body:fullscreen,
+  :-webkit-full-screen, :-moz-full-screen{ background:var(--bg)!important }
+  body{
+    background:var(--bg); color:var(--ink);
+    font:16px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+    user-select:none; -webkit-user-select:none; touch-action:none;
+  }
+  .hud{
+    position:fixed; inset:12px 12px auto 12px;
+    display:flex; gap:8px; flex-wrap:wrap; align-items:center;
+    background:var(--glass); padding:8px 10px; border-radius:12px;
+    backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+    font-size:13px; color:var(--muted); z-index:9999; touch-action:auto;
+  }
+  .hud b{color:var(--ink)}
+  .hud .sp{flex:1 1 8px}
+  .btn{
+    -webkit-tap-highlight-color:transparent;
+    background:rgba(0,0,0,.06); color:var(--ink); border:1px solid rgba(0,0,0,.08);
+    padding:6px 10px; border-radius:10px; font-weight:600; font-size:12px; cursor:pointer;
+    touch-action:manipulation;
+  }
+  .btn:active{transform:translateY(1px)}
+  .hidden{display:none!important}
+
+  .zones{position:fixed; inset:0; display:grid; grid-template-columns:1fr 1fr; z-index:0}
+  .zone{position:relative; overflow:hidden; outline:1px dashed rgba(17,102,31,.08)}
+  .zone.forest{background:color-mix(in srgb,var(--forest) var(--zone), transparent)}
+  .zone.office{background:color-mix(in srgb,var(--office) var(--zone), transparent)}
+  .zones::before{content:""; position:absolute; left:50%; top:0; bottom:0; width:0; border-left:1.5px dashed rgba(17,102,31,.12); transform:translateX(-0.75px)}
+
+  .label{
+    position:absolute; left:0; right:0; top:var(--safe-top);
+    display:flex; align-items:center; justify-content:center; gap:8px;
+    padding:10px 8px; font-weight:700; letter-spacing:.4px;
+    color:var(--ink); text-transform:lowercase;
+    background:rgba(255,255,255,.4);
+    -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+    border-bottom:1px solid rgba(0,0,0,.06);
+    z-index:2;
+  }
+  .label small{font-weight:600; color:var(--muted)}
+
+  .piece{
+    position:absolute; z-index:1; font-size:clamp(22px,min(5vw,5vh),40px);
+    cursor:grab; transition:transform .08s ease;
+    will-change:left,top,transform; -webkit-tap-highlight-color:transparent; touch-action:none;
+  }
+  .piece:active{cursor:grabbing; transform:scale(1.04)}
+  .piece.locked{cursor:default; opacity:.95}
+
+  @keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+  .bad{animation:shake .16s linear 1}
+
+  .win{
+    position:fixed; inset:0; display:none; place-items:center; background:rgba(255,255,255,.65);
+    backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); z-index:10000;
+  }
+  .win .card{
+    background:white; color:#183018; padding:18px 16px; border-radius:16px; width:min(92vw,420px);
+    box-shadow:0 18px 60px rgba(0,0,0,.18);
+  }
+  .win h2{margin:0 0 8px 0; font-size:20px}
+  .win p{margin:0 0 12px 0; font-size:14px; color:#3f5a3f}
+
+  * { 
+    -moz-user-select: none; 
+    user-select: none; 
+  }
+  
+  @media (prefers-reduced-motion:reduce){.piece{transition:none}.piece:active{transform:none}}
+</style>
+</head>
+<body>
+<div class="hud">
+  <span>mode: <b>Sort</b></span>
+  <span class="sp"></span>
+  <span>score: <b id="score">0</b></span>
+  <span>remaining: <b id="remain">0</b></span>
+  <span class="sp"></span>
+  <button class="btn" id="toggleTimer">timer: on</button>
+  <button class="btn" id="reshuffle">reshuffle</button>
+</div>
+
+<div class="zones">
+  <div class="zone forest">
+    <div class="label">🌿 forest <small>| arrange here</small></div>
+  </div>
+  <div class="zone office">
+    <div class="label">💼 office <small>| arrange here</small></div>
+  </div>
+</div>
+
+<div class="win" id="win">
+  <div class="card">
+    <h2>all tidy ✨</h2>
+    <p>you sorted the grove. want another round?</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" id="again">play again</button>
+      <button class="btn" id="more">more pieces</button>
+    </div>
+  </div>
+</div>
+
+<script>
+    const OFFICE=['💼','🗂️','📇','🖊️','🪑','💾','👔','📎','🗃️'];
+    const FOREST=['🌲','🌳','🌴','🪵','🦌','🍄','🌿','🍁','🍃'];
+    const SET=OFFICE.map(e=>({e,type:'office'})).concat(FOREST.map(e=>({e,type:'forest'})));
+    
+    const W=()=>innerWidth,H=()=>innerHeight,rand=(a,b)=>a+Math.random()*(b-a);
+    const vib=p=>{if(navigator.vibrate)navigator.vibrate(p)};
+    
+    let safeTop=0, safeY=0;
+    const hud=document.querySelector('.hud');
+    
+    function computeOffsets(){
+      safeTop=Math.ceil(hud.getBoundingClientRect().bottom+12);
+      document.documentElement.style.setProperty('--safe-top', safeTop+'px');
+      const labelEl=document.querySelector('.label');
+      const labelH=labelEl?Math.ceil(labelEl.getBoundingClientRect().height):36;
+      safeY=safeTop+labelH+8;
+    }
+    
+    const margin=20, gridSnap=44;
+    
+    function computeCount(){
+      const t=Math.round((W()*H())/17000);
+      return Math.max(90, Math.min(240, t));
+    }
+    
+    let COUNT=computeCount(),timerOn=true,startAt=0,tickId=0,score=0,remaining=0;
+    const scoreEl=document.getElementById('score'),remainEl=document.getElementById('remain');
+    const toggleTimerBtn=document.getElementById('toggleTimer'),reshuffleBtn=document.getElementById('reshuffle');
+    
+    toggleTimerBtn.addEventListener('click',e=>{
+      timerOn=!timerOn;
+      e.currentTarget.textContent='timer: '+(timerOn?'on':'off');
+      if(timerOn) startTimer(); else stopTimer();
+    });
+    reshuffleBtn.addEventListener('click',()=>reset(true));
+    document.getElementById('again').addEventListener('click',()=>{ hideWin(); reset(false) });
+    document.getElementById('more').addEventListener('click',()=>{ hideWin(); COUNT=Math.min(COUNT+40,280); reset(false) });
+    
+    const zForestEl=document.querySelector('.zone.forest'), zOfficeEl=document.querySelector('.zone.office');
+    const zones={ forest:()=>zForestEl.getBoundingClientRect(), office:()=>zOfficeEl.getBoundingClientRect() };
+    
+    const pieces=[];
+    const nextSlot={ forest:{x:0,y:0}, office:{x:0,y:0} };
+    
+    computeOffsets();
+    reset(false);
+    attachResize();
+    
+    function reset(keepCount){
+      for(const p of pieces) p.el.remove();
+      pieces.length=0;
+      nextSlot.forest={x:0,y:0}; nextSlot.office={x:0,y:0};
+      if(!keepCount) COUNT=computeCount();
+      score=0; remaining=COUNT;
+      scoreEl.textContent='0'; remainEl.textContent=String(remaining);
+    
+      for(let i=0;i<COUNT;i++){
+        const pick=SET[Math.floor(Math.random()*SET.length)];
+        const el=document.createElement('div');
+        el.className='piece'; el.textContent=pick.e; el.dataset.type=pick.type;
+        document.body.appendChild(el);
+        placeGrid(i,el,COUNT);
+        enableDrag(el);
+        pieces.push({el,type:pick.type,locked:false});
+      }
+      if(timerOn) startTimer(); else stopTimer();
+    }
+    
+    function placeGrid(i,el,total){
+      const cols=Math.ceil(Math.sqrt(total*(W()/H()))), rows=Math.ceil(total/cols);
+      const cellW=W()/cols, cellH=(H()-safeY)/rows;
+      const col=i%cols, row=Math.floor(i/cols);
+      const jx=rand(cellW*0.2,cellW*0.8), jy=rand(cellH*0.2,cellH*0.8);
+      let x=col*cellW+jx-el.clientWidth/2;
+      let y=safeY+row*cellH+jy-el.clientHeight/2;
+      x=Math.max(margin,Math.min(x,W()-margin-el.clientWidth));
+      y=Math.max(safeY,Math.min(y,H()-margin-el.clientHeight));
+      el.style.left=Math.round(x)+'px'; el.style.top=Math.round(y)+'px';
+    }
+    
+    function enableDrag(el){
+      let dx=0,dy=0,dragging=false,id=0;
+    
+      const down=e=>{
+        if(el.classList.contains('locked')) return;
+        dragging=true; id=e.pointerId ?? 1;
+        el.style.zIndex=String(performance.now());
+        const p=pt(e); dx=p.x-el.offsetLeft; dy=p.y-el.offsetTop;
+        if(el.setPointerCapture){ try{ el.setPointerCapture(id); }catch{} }
+        if(e.cancelable) e.preventDefault();
+      };
+    
+      const move=e=>{
+        if(!dragging) return;
+        const p=pt(e);
+        let x=Math.round(p.x-dx);
+        let y=Math.round(p.y-dy);
+        x=Math.max(0,Math.min(x,W()-el.clientWidth));
+        y=Math.max(safeY,Math.min(y,H()-el.clientHeight));
+        el.style.left=x+'px';
+        el.style.top =y+'px';
+        if(e.cancelable) e.preventDefault();
+      };
+    
+      const end=()=>{
+        if(!dragging) return;
+        dragging=false;
+        if(el.releasePointerCapture){ try{ el.releasePointerCapture(id); }catch{} }
+        drop(el); // always snap, even if capture is lost
+      };
+    
+      el.addEventListener('pointerdown',down,{passive:false});
+      window.addEventListener('pointermove',move,{passive:false});
+      window.addEventListener('pointerup',end,{passive:true});
+    
+      // Firefox/edge-case fallbacks
+      el.addEventListener('lostpointercapture',end,{passive:true});
+      el.addEventListener('pointercancel',end,{passive:true});
+      window.addEventListener('mouseup',end,{passive:true});
+    }
+    
+    function drop(el){
+      const c={ x:el.offsetLeft+el.clientWidth/2, y:el.offsetTop+el.clientHeight/2 };
+      const inForest=hasPoint(zones.forest(),c), inOffice=hasPoint(zones.office(),c);
+      const type=el.dataset.type;
+      if((inForest&&type==='forest')||(inOffice&&type==='office')){
+        snap(el, inForest?'forest':'office');
+        if(!el.classList.contains('locked')){
+          el.classList.add('locked'); vib([10,30,10]);
+          score++; remaining--; scoreEl.textContent=String(score); remainEl.textContent=String(remaining);
+          if(remaining<=0) win();
+        }
+      }else if(inForest||inOffice){
+        el.classList.remove('bad'); void el.offsetWidth; el.classList.add('bad'); vib(40);
+      }
+    }
+    
+    function hasPoint(r,p){ return p.x>=r.left && p.x<=r.right && p.y>=Math.max(r.top,safeY) && p.y<=r.bottom }
+    
+    function snap(el,which){
+      const r0=which==='forest'?zones.forest():zones.office();
+      const r={ left:r0.left, right:r0.right, top:Math.max(r0.top,safeY), bottom:r0.bottom };
+      const cols=Math.max(1, Math.floor((r.right-r.left-24)/gridSnap));
+      const idx=nextSlot[which].x + nextSlot[which].y*cols;
+      const gx=12 + (idx % cols)*gridSnap;
+      const gy=40 + Math.floor(idx/cols)*gridSnap;
+      const x=Math.round(r.left + gx);
+      const y=Math.round(r.top  + gy);
+      el.style.left=Math.min(x, r.right - el.clientWidth) + 'px';
+      el.style.top =Math.min(y, r.bottom - el.clientHeight) + 'px';
+      nextSlot[which].x++; if(nextSlot[which].x>=cols){ nextSlot[which].x=0; nextSlot[which].y++; }
+    }
+    
+    function startTimer(){
+      startAt=performance.now();
+      clearInterval(tickId);
+      tickId=setInterval(()=>{
+        const sec=Math.floor((performance.now()-startAt)/1000);
+        scoreEl.textContent=`${score} · ${sec}s`;
+      },250);
+    }
+    function stopTimer(){ clearInterval(tickId); scoreEl.textContent=String(score) }
+    function win(){ stopTimer(); document.getElementById('win').style.display='grid' }
+    function hideWin(){ document.getElementById('win').style.display='none' }
+    function pt(e){ const s=e.touches?e.touches[0]:e; return {x:s.clientX, y:s.clientY} }
+    
+    let t;
+    addEventListener('resize',()=>{
+      clearTimeout(t);
+      t=setTimeout(()=>{
+        computeOffsets();
+        const u=pieces.filter(p=>!p.el.classList.contains('locked'));
+        u.forEach((p,i)=>placeGrid(i,p.el,u.length));
+      },120);
+    });
+    function attachResize(){}
+    </script>
+</body>
+</html>
